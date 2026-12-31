@@ -19,84 +19,60 @@ go get github.com/AIOZNetwork/aioz-stream-go-client/v3
 
 For a more advanced usage you can checkout the rest of the documentation in the [docs directory](https://github.com/AIOZNetwork/aioz-stream-go-client/blob/main/docs)
 
-```golang
+```go
+package main
 
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
- 
+	"time"
+
 	aiozstreamsdk "github.com/AIOZNetwork/aioz-stream-go-client/v3"
 )
- 
+
 func main() {
-    // Connect to production environment
-    publicKey := "YOUR_PUBLIC_KEY" // Replace with your public key
-    secretKey := "YOUR_SECRET_KEY" // Replace with your actual API secret key
-	apiCreds := aiozstreamsdk.AuthCredentials{
-		PublicKey: publicKey,
-		SecretKey: secretKey,
-	}
-    client := aiozstreamsdk.ClientBuilder(apiCreds).Build()
- 
-    // Create a video object
-	title := "Sample Video Title"
-	videoData := aiozstreamsdk.CreateVideoRequest{
-		Title: &title,
-	}
-	createResult, err := client.Video.Create(videoData)
+	client := aiozstreamsdk.ClientBuilder(aiozstreamsdk.AuthCredentials{
+		PublicKey: os.Getenv("AIOZ_PUBLIC_KEY"),
+		SecretKey: os.Getenv("AIOZ_SECRET_KEY"),
+	}).Build()
+
+	title, kind := "First video", "video"
+	created, err := client.Media.Create(aiozstreamsdk.CreateMediaRequest{Title: &title, Type: &kind})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error creating video: %v\n", err)
-		return
+		log.Fatal(err)
 	}
- 
-    videoId := createResult.Data.Id // Get the video ID from the response
- 
-    // Open the video file
-    videoFile, err := os.Open("./path/to/video.mp4")
-    if err != nil {
-        fmt.Println("Error opening video file:", err)
-        return
-    }
-    defer videoFile.Close() // Close the file after use
- 
-    fileInfo, err := videoFile.Stat()
-    if err != nil {
-        fmt.Fprintf(os.Stderr, "Error getting file info: %v\n", err)
-        return
-    }
- 
-    fileSize := fileInfo.Size()
-    fileName := fileInfo.Name()
- 
-    // Option 1: Use client upload with videoId
-	err = client.UploadVideo(context.Background(), *videoId, fileName, videoFile, fileSize)
+	id := *created.Data.Id
+
+	file, err := os.Open("video.mp4")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error uploading video with client: %v\n", err)
-		return
+		log.Fatal(err)
 	}
- 
-    // Option 2: Upload parts yourself
-    // This example is commented out as you already used option 1
-	//_, err = client.Video.UploadPart(*videoId, nil, nil, "./path/to/video.mp4", videoFile, fileInfo.Size())
-	//if err != nil {
-	//	fmt.Fprintf(os.Stderr, "Error uploading video part: %v\n", err)
-	//	return
-	//}
-	//
-	//success, err := client.Video.UploadVideoComplete(*videoId)
-	//if err != nil {
-	//	fmt.Fprintf(os.Stderr, "Error completing video upload: %v\n", err)
-	//	return
-	//}
-	//
-	//jsonString, err := json.MarshalIndent(success, "", "  ")
-	//if err != nil {
-	//	fmt.Fprintf(os.Stderr, "Error marshalling response: %v\n", err)
-	//	return
-	//}
-	//fmt.Println(string(jsonString))
-    fmt.Println("Video uploaded successfully!")
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := client.UploadVideo(context.Background(), id, info.Name(), file, info.Size()); err != nil {
+		log.Fatal(err)
+	}
+
+	for {
+		detail, err := client.Media.GetDetail(id)
+		if err != nil {
+			log.Fatal(err)
+		}
+		switch detail.Data.GetStatus() {
+		case "done":
+			assets := detail.Data.GetAssets()
+			fmt.Println(assets.GetHlsPlayerUrl()) // open this address to play the video
+			return
+		case "fail":
+			log.Fatal("encoding failed")
+		}
+		time.Sleep(5 * time.Second)
+	}
 }
 ```
 
